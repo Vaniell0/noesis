@@ -126,7 +126,7 @@ and refuter are run.
 
 **What the scripts check.**
 
-- `python experiments/regenerate_hyp_index.py --check` resolves every
+- `python tools/regenerate_hyp_index.py --check` resolves every
   link under `hypotheses/`, prints how many are alive, and names every
   dead one with the place the data lies when the tree holds it under
   one other path. It also names the lines over 1000 characters. Exit 1
@@ -139,7 +139,7 @@ and refuter are run.
 - `python experiments/backlog.py` prints how many stamped results a
   link names and lists the rest by hypothesis and by the folder that
   holds the run.
-- `python experiments/regenerate_hyp_index.py` rewrites the status
+- `python tools/regenerate_hyp_index.py` rewrites the status
   table below and the claims table of `HZLK.md` from the records. Run
   it after an edit to a file under `hypotheses/`.
 
@@ -515,7 +515,7 @@ A closed one names whether it was closed by a run or by a decision.
 - *Retired mechanisms:* H23 (superseded by the exact-recall branch), H24
   (its baseline table is kept).
 
-<!-- AUTO-GENERATED BELOW: do not hand-edit — regenerate via `python experiments/regenerate_hyp_index.py` -->
+<!-- AUTO-GENERATED BELOW: do not hand-edit — regenerate via `python tools/regenerate_hyp_index.py` -->
 
 | H | Status | Prior | Posterior | File |
 |---|--------|-------|-----------|------|

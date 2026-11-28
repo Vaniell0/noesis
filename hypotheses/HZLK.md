@@ -20,7 +20,7 @@ reading of each. §7-§11 are tests, code, paid constraints, literature, and wha
 
 ### Sub-claims at a glance
 
-<!-- ZLK TABLE: generated from the claims in hypotheses/records/HZLK.yml by experiments/regenerate_hyp_index.py -->
+<!-- ZLK TABLE: generated from the claims in hypotheses/records/HZLK.yml by tools/regenerate_hyp_index.py -->
 
 | id | statement (short) | status | regime | data links | builds on | linked |
 |---|---|---|---|---|---|---|
