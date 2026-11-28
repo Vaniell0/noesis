@@ -14,9 +14,8 @@ they stood. The work goes on in two places:
 - **[spatium](https://github.com/Vaniell0/spatium)**, where the model is the player of
   RSC: a library that checks itself, finds its own laws and is rewritten under them.
 
-The probes, the training code and the results they wrote left the tree with this
-change; they are at the git tag `notebook-final`, and every link into them still
-resolves there.
+The probes and the results they wrote stay in `experiments/` as the data the claims
+cite; the tag `notebook-final` marks the tree at the close.
 
 ## What it found
 
@@ -54,7 +53,9 @@ refute it.
   weights hold readable, and a loop that reads it, one tick at a time.
 - `hypotheses/records/`: the record of each claim, its evidence with dates and the
   files it rests on; `HZLK.runs.yml` holds every run of the programme.
+- `experiments/`: the probes and the results they wrote, which the records cite.
 - `docs/`: the notes the hypotheses cite.
+- `training/`: three modules that the probes import.
 - `tools/`: the two checks below.
 
 ## Reading a claim
@@ -70,7 +71,7 @@ and §1 of `hypotheses/HZLK.md`.
 ## Checks
 
 ```
-python tools/regenerate_hyp_index.py --check   # every link alive, here or at notebook-final
+python tools/regenerate_hyp_index.py --check   # every link alive, every status a known word
 python tools/bayes_lite.py                     # every record beside its file, linted
 ```
 
