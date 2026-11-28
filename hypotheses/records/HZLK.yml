@@ -189,6 +189,21 @@ evidence:
     view of the same weights on each tick, bound to the latent of that tick, trained the way the control over the
     latent is trained. It takes the number 21, which no claim ever held. ZLK.24 withdrawn on the same word, before
     any run. Nothing measured.'
+- date: '2026-11-27'
+  call: methodology
+  strength: weak
+  note: 'ZLK.21 rewritten on the owner''s word: the claim is the state''s two terms (an erase along a unit key, a
+    rank-one write) acting on a projection of the weights, driven by the tick''s latent, reset at each prompt. The
+    earlier wording added low-rank weight banks, against "the same weights". The k-hat condition (the erase is not
+    normal with a vector rate) and the usable-information estimator are written into the claim. Nothing measured.'
+- date: '2026-11-28'
+  call: methodology
+  strength: weak
+  note: 'ZLK.21 in the form the owner preferred on 2026-11-27: the terms are the time mix''s own kk, a, v, k of the
+    step (the vectors that erase and write S), so the edit adds no parameter; the control is the same form with
+    learned constants per tick. First arm edits att.1.W_v. Runs in zlk-rsc (C++, device and CPU twins checked: the
+    edit''s recursion equals the explicit W_T to 6e-16), on the LLVM byte tasks, from scratch and from a trained
+    base. Nothing measured yet.'
 claims:
 - id: ZLK.1
   claim: CoT spends many tokens after the answer is already there
@@ -311,8 +326,8 @@ claims:
   finding: rank fall measured; interference not
   regime: G1d 0.4B and 2.9B pretrained
 - id: ZLK.21
-  claim: 'mixture of experts in time without a partition of the weights: each tick reads a view of the same weights,
-    taken from its own latent'
+  claim: 'the weights get the state''s two terms: per tick the latent erases a direction of a projection and writes
+    a rank-one term into it, reset at each prompt'
   status: PROPOSED
   after:
   - ZLK.9

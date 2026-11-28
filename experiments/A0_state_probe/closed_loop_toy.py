@@ -218,9 +218,12 @@ def store_capacity(model, M: int) -> dict:
 
 
 DERIV_SYMS = (["log", "exp", "d", "g", "scale", "neg", "vadd", "add", "mul", "p", "q", "r", "u", "w", "0", "1/2", "2",
-               "-1", "=", "?", "true", "false"] + [f"#{i}" for i in range(1, 9)])
+               "-1", "=", "?", "true", "false"] + [f"#{i}" for i in range(1, 9)]
+              + ["@", "lr", "rl"] + [f"P{i}" for i in range(17)])         # moves given in the exec items
 DERIV_ID = {t: VOCAB + i for i, t in enumerate(DERIV_SYMS)}       # deriv symbols after the toy's own tokens
 DERIV: dict = {}                  # deriv task: items by split, loaded once from the spatium export
+TERM_LEN = 17                    # --jepa-target term: the longest term the rewrite game allows
+ACT = {"on": False, "pos": 1}     # --jepa-target action: per-tick CE on the executor's (rule, dir, pos)
 
 
 def load_deriv(path: str, answer: str, target: str = "hops") -> None:
@@ -236,6 +239,9 @@ def load_deriv(path: str, answer: str, target: str = "hops") -> None:
         if target in ("goal", "both"):                                          # no labelled steps: every tick aims at
             q = r["tokens"][len(r["tokens"]) - 1 - r["tokens"][::-1].index("="):]  # the question's right side
             terms = [[DERIV_ID[x] for x in q[1:]]] * KMAX
+        elif target == "action":                                                # the executor's step at each hop:
+            terms = [[h["rule"] - 1, int(h["dir"] == "rl"), h["pos"]] for h in r["hops"]] if r["answer"] == "true" else []
+            ACT["pos"] = max([ACT["pos"]] + [t[2] + 1 for t in terms])          # rule, direction, position (true items)
         else:
             terms = [[DERIV_ID[x] for x in h["term"].replace("(", " ").replace(")", " ").split()] for h in r["hops"]]
         rows.setdefault(r["split"], []).append(([DERIV_ID[x] for x in r["tokens"]], DERIV_ID[ans], r["depth"], terms))
@@ -272,6 +278,14 @@ def make_deriv(B: int, ks: list[int], g: torch.Generator, split: str = "train") 
     TL = max(len(t) for it in items for t in it[3])
     terms = torch.full((B, KMAX, TL), PAD, dtype=torch.long)
     has = torch.zeros(B, KMAX, dtype=torch.bool)
+    act = torch.full((B, KMAX, 3), -1, dtype=torch.long)
+    if ACT["on"]:
+        for b, it in enumerate(items):
+            for t, a in enumerate(it[3][:KMAX]):
+                act[b, t] = torch.tensor(a)
+        items = [(tk, ans, d, []) for tk, ans, d, _ in items]
+        TL = 1
+        terms = torch.full((B, KMAX, TL), PAD, dtype=torch.long)
     for b, (tk, ans, d, tm) in enumerate(items):
         mp = anon_map(g) if ANON["on"] else None
         toks[b, T - len(tk):] = mp[torch.tensor(tk)] if mp is not None else torch.tensor(tk)
@@ -279,7 +293,7 @@ def make_deriv(B: int, ks: list[int], g: torch.Generator, split: str = "train") 
             tt = torch.tensor(term)
             terms[b, t, TL - len(term):] = mp[tt] if mp is not None else tt; has[b, t] = True
     return {"tokens": toks, "answer": torch.tensor([it[1] for it in items]), "k": torch.tensor([it[2] for it in items]),
-            "terms": terms, "has": has}
+            "terms": terms, "has": has, "act": act}
 
 
 CIPHER: dict = {}                 # cipher task: char vocabulary and rows by split
@@ -608,6 +622,91 @@ def sample(task: str, B: int, n: int, m: int, ks: list[int], g: torch.Generator)
         return make_affine(B, m, ks, g, shift=task == "shift")
     x, y = make_batch(B // 2, n, ks, g), make_affine(B - B // 2, m, ks, g, length=2 * n + 3)
     return {key: torch.cat([x[key], y[key]]) for key in x}
+
+
+
+class MuonDoG(torch.optim.Optimizer):
+    """No rate (chess include/spatium/algebra/analysis/parameter_free.hpp, ported as written): each matrix moves along
+    its orthogonalised Nesterov momentum (five Newton-Schulz steps, Muon's coefficients) by its distance from the
+    start over the root of the sum of |shape * O|^2 seen; every other parameter by L-DoG on its gradient (Ivgi,
+    Hinder and Carmon 2023). `scale` multiplies every step (1 is the paper's choice)."""
+
+    def __init__(self, params, scale: float = 1.0, momentum: float = 0.95, alpha: float = 1e-8, eps: float = 1e-8):
+        super().__init__(params, dict(scale=scale, momentum=momentum, alpha=alpha, eps=eps))
+
+    @staticmethod
+    def _orth(g, eps):
+        tall = g.shape[0] > g.shape[1]
+        x = (g.T if tall else g) / (g.norm() + eps)
+        a, b, c = 3.4445, -4.7750, 2.0315
+        for _ in range(5):
+            A = x @ x.T
+            x = a * x + (b * A + c * A @ A) @ x
+        return x.T if tall else x
+
+    @torch.no_grad()
+    def step(self):
+        for gr in self.param_groups:
+            for p in gr["params"]:
+                if p.grad is None:
+                    continue
+                st = self.state[p]
+                if not st:
+                    st["start"] = p.detach().clone()
+                    st["reach"] = gr["alpha"] * (1 + p.norm().item())
+                    st["seen"] = 0.0
+                    st["buf"] = torch.zeros_like(p)
+                st["reach"] = max(st["reach"], (p - st["start"]).norm().item())
+                g = p.grad
+                if p.dim() == 2 and min(p.shape) > 1:
+                    m = st["buf"].mul_(gr["momentum"]).add_(g, alpha=1 - gr["momentum"])
+                    u = (1 - gr["momentum"]) * g + gr["momentum"] * m
+                    o = self._orth(u, gr["eps"])
+                    shape = (p.shape[0] / p.shape[1]) ** 0.5 if p.shape[0] > p.shape[1] else 1.0
+                    st["seen"] += shape * shape * o.pow(2).sum().item()
+                    p.sub_(gr["scale"] * st["reach"] / (st["seen"] + gr["eps"]) ** 0.5 * shape * o)
+                else:
+                    st["seen"] += g.pow(2).sum().item()
+                    p.sub_(gr["scale"] * st["reach"] / (st["seen"] + gr["eps"]) ** 0.5 * g)
+
+
+class MuonMomo(torch.optim.Optimizer):
+    """Muon's direction, Momo's step (Schaipp, Ohana, Eickenberg, Defazio, Gower 2023): averaged loss f_bar,
+    averaged gradient d, gamma = averaged <g, x>; the model's value h = f_bar + <d, x> - gamma; the step along D
+    (orthogonalised d for matrices, d for the rest) is tau = min(alpha, (h - f*)_+ / <d, D>): the linear model
+    may not promise a fall below the floor f* (0 for a cross-entropy). One tau for all parameters."""
+
+    def __init__(self, params, alpha: float = 1.0, beta: float = 0.9, floor: float = 0.0, eps: float = 1e-8):
+        super().__init__(params, dict(alpha=alpha, beta=beta, floor=floor, eps=eps))
+        self.f_bar, self.gamma, self.k = 0.0, 0.0, 0
+
+    @torch.no_grad()
+    def step(self, loss: float):
+        gr = self.param_groups[0]
+        b = gr["beta"] if self.k else 0.0
+        self.k += 1
+        self.f_bar = b * self.f_bar + (1 - b) * loss
+        dx, dD, gx = 0.0, 0.0, 0.0
+        dirs = []
+        for p in gr["params"]:
+            if p.grad is None:
+                continue
+            st = self.state[p]
+            if not st:
+                st["d"] = torch.zeros_like(p)
+            d = st["d"].mul_(b).add_(p.grad, alpha=1 - b)
+            gx += (p.grad * p).sum().item()
+            dx += (d * p).sum().item()
+            D = MuonDoG._orth(d, gr["eps"]) if (p.dim() == 2 and min(p.shape) > 1) else d
+            if p.dim() == 2 and p.shape[0] > p.shape[1]:
+                D = D * (p.shape[0] / p.shape[1]) ** 0.5
+            dD += (d * D).sum().item()
+            dirs.append((p, D))
+        self.gamma = b * self.gamma + (1 - b) * gx
+        h = self.f_bar + dx - self.gamma
+        tau = min(gr["alpha"], max(h - gr["floor"], 0.0) / (dD + gr["eps"]))
+        for p, D in dirs:
+            p.sub_(tau * D)
 
 
 # ---------------------------------------------------------------- model
@@ -1146,6 +1245,7 @@ def train(args) -> dict:
     if args.task in ("store", "cs", "doubt"):
         set_store(args.K, args.fact_seed)
     if args.task == "deriv":
+        ACT["on"] = args.jepa_target == "action"
         load_deriv(args.deriv_file, args.deriv_answer, args.jepa_target)
         ANON["on"] = args.anon
     extra = {"store": ID_BASE, "cs": ID_BASE, "doubt": ID_BASE, "deriv": len(DERIV_SYMS)}.get(args.task, 0)
@@ -1159,6 +1259,12 @@ def train(args) -> dict:
     model = ToyRWKV7(args.width, args.heads, args.layers, VOCAB + extra, args.rosa)
     if args.jepa_target == "both":                                              # its own head for the self target
         model.pred_self = nn.Linear(args.width, args.width, bias=False)
+    if args.jepa_target == "term":                                              # a tick read as the term after its
+        model.term_head = nn.Linear(args.width, TERM_LEN * (len(DERIV_SYMS) + 1))  # hop, symbol by symbol (+ empty)
+    if args.jepa_target == "action":                                            # three reads of a tick: the rule,
+        model.act_rule = nn.Linear(args.width, 8)                               # its direction, its position
+        model.act_dir = nn.Linear(args.width, 2)
+        model.act_pos = nn.Linear(args.width, ACT["pos"])
     global DEV
     DEV = torch.device(args.device)
     model.to(DEV)
@@ -1183,8 +1289,13 @@ def train(args) -> dict:
         args.save_model = False
         return {"args": vars(args), "n_params": n_params, "history": [], "sec": 0.0,
                 "final": evaluate_translit(model, args.ticks, args.eval_final)}
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01, betas=(0.9, 0.99))
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)
+    if args.opt in ("muondog", "muonmomo"):                        # no rate: the step is its own
+        opt = (MuonMomo(model.parameters(), alpha=args.opt_scale) if args.opt == "muonmomo"
+               else MuonDoG(model.parameters(), scale=args.opt_scale))
+        sched = torch.optim.lr_scheduler.LambdaLR(torch.optim.SGD([torch.zeros(1, requires_grad=True)], lr=1.0), lambda s: 1.0)
+    else:
+        opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01, betas=(0.9, 0.99))
+        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)
     ks = [int(x) for x in args.train_ks.split(',')] if args.train_ks else list(range(1, KMAX + 1))
     hist, t0 = [], time.time()
     for step in range(1, args.steps + 1):
@@ -1282,8 +1393,29 @@ def train(args) -> dict:
             jl = (1 - F.cosine_similarity(pred, enc, dim=-1)).mean()
             loss, parts["jepa_self"] = loss + args.jepa * jl, jl.item()
             parts["tgt_std_self"] = enc.std(0).mean().item()
-        if args.jepa and lat and args.jepa_target == "self":
+        if args.jepa and lat and args.jepa_target == "action":                 # tick t -> the executor's step t:
+            terms = []                                                          # exact, external, every tick (recipe C)
+            for t, h in enumerate(lat[:KMAX]):
+                a = b["act"][:, t]
+                m = a[:, 0] >= 0
+                if m.any():
+                    terms.append(F.cross_entropy(model.act_rule(h[m]), a[m, 0]) + F.cross_entropy(model.act_dir(h[m]), a[m, 1])
+                                 + F.cross_entropy(model.act_pos(h[m]), a[m, 2]))
+            if terms:
+                jl = torch.stack(terms).mean()
+                loss, parts["jepa"] = loss + args.jepa * jl, jl.item()
+        elif args.jepa and lat and args.jepa_target == "self":
             pass
+        elif args.jepa and lat and args.jepa_target == "term":                 # tick t -> the term after hop t, the
+            tg = b["terms"][:, :len(lat)]                                       # executor's state (recipe C on deriv)
+            tg = F.pad(tg, (TERM_LEN - tg.shape[2], 0), value=PAD)
+            nv = len(DERIV_SYMS)
+            cls = torch.where(tg == PAD, torch.full_like(tg, nv), tg - VOCAB)
+            sel = b["has"][:, :len(lat)]
+            if sel.any():
+                lg = model.term_head(torch.stack(lat, 1)[sel]).view(-1, TERM_LEN, nv + 1)
+                jl = F.cross_entropy(lg.flatten(0, 1), cls[sel].flatten())
+                loss, parts["jepa"] = loss + args.jepa * jl, jl.item()
         elif args.jepa and lat and args.task in ("deriv", "cipher"):           # tick t -> Enc(term / goal)
             Bt, K_, TLn = b["terms"].shape
             sel = b["has"][:, :len(lat)]
@@ -1308,7 +1440,7 @@ def train(args) -> dict:
         opt.zero_grad(set_to_none=True)
         loss.backward()
         nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        opt.step(); sched.step()
+        (opt.step(loss.item()) if isinstance(opt, MuonMomo) else opt.step()); sched.step()
         if ema is not None:
             with torch.no_grad():
                 for pe, p in zip(ema.parameters(), model.parameters()):
@@ -1347,7 +1479,7 @@ def main() -> int:
                     help="chase: the table is given; affine: a rule seen through m runs; mix: half each")
     ap.add_argument("--deriv-file", default="", help="deriv: items.jsonl from spatium gen_rewrite.py")
     ap.add_argument("--ema", type=float, default=0.99, help="deriv --jepa: decay of the EMA target encoder")
-    ap.add_argument("--jepa-target", choices=["hops", "goal", "self", "both"], default="hops",
+    ap.add_argument("--jepa-target", choices=["hops", "goal", "self", "both", "action", "term"], default="hops",
                     help="--jepa target: hop t's term (deriv, labelled), the goal term (deriv, no labels), or the EMA "
                          "copy's own next tick (any task, no external target), or both = goal + self (deriv)")
     ap.add_argument("--cipher-train", default="", help="cipher: gen_ciphers rows (train split)")
@@ -1402,6 +1534,9 @@ def main() -> int:
     ap.add_argument("--steps", type=int, default=4000)
     ap.add_argument("--batch", type=int, default=128)
     ap.add_argument("--lr", type=float, default=3e-3)
+    ap.add_argument("--opt", choices=["adamw", "muondog", "muonmomo"], default="adamw",
+                    help="step rule; muondog has no rate; muonmomo: Muon direction, Momo step capped at --opt-scale")
+    ap.add_argument("--opt-scale", type=float, default=1.0, help="--opt muondog: multiplies every step")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--eval-every", type=int, default=500)
     ap.add_argument("--eval-per-k", type=int, default=256)

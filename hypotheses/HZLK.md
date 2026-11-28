@@ -40,7 +40,7 @@ reading of each. §7-§11 are tests, code, paid constraints, literature, and wha
 | ZLK.4 | a channel of the model's own latent can be trained without erasing the answer | PARTIAL | G1d 0.4B pretrained | 1 | - | - |
 | ZLK.18 | trained ticks widen the attractor instead of collapsing it, and the output grows more expressive | PARTIAL | G1d 0.4B pretrained; long-distance regime | 2 | **ZLK.4** | - |
 | ZLK.10 | an exact-recall branch queried at every tick keeps the past the settling state forgets | PROPOSED | - | 0 | - | - |
-| ZLK.21 | mixture of experts in time without a partition of the weights: each tick reads a view of the same weights, taken from its own latent | PROPOSED | - | 0 | **ZLK.9**, **ZLK.20** | ZLK.12, ZLK.14, ZLK.20, ZLK.9 |
+| ZLK.21 | the weights get the state's two terms: per tick the latent erases a direction of a projection and writes a rank-one term into it, reset at each prompt | PROPOSED | - | 0 | **ZLK.9**, **ZLK.20** | ZLK.12, ZLK.14, ZLK.20, ZLK.9 |
 | **D. Training** | | | | | | |
 | ZLK.15 | knowledge enters through a fixed teacher on the student's own tokens without breaking the rest | PARTIAL | Qwen3.5 0.8B pretrained | 1 | - | H7 |
 | ZLK.19 | separability is installed by tasks that need it, not by an answer loss alone | PARTIAL | toy from scratch; P1 on G1d 0.4B | 2 | - | - |
@@ -381,8 +381,12 @@ one-pass baseline is at least 4 separable facts per head on G1d 0.4B (L11-13: 1/
 at `M = 0` and `M = 4`):* four ticks raise held-out R2 per bound value by about +0.005 at N = 16 and 32 (paired:
 26/32 slots up on the base, 23/32 on `kl_T2_k4`), about 2% more read; the gain is the same on the untrained
 base as on the S1 checkpoint. So the loop reads marginally more, and S1 training did not make it a better
-reader of stored bindings. The first half of the refuter does not fire as written; the claim is not supported
-either. The stored-not-read class was not measured here. *Data:* `experiments/rl/results/state_capacity_g1d04b_{base,klT2k4}_M{0,4}.cv_ridge.json`.
+reader of stored bindings. The first half of the refuter does not fire as written. *Measured (1q, 2026-11-20,
+`experiments/rl/results/script_reader*.json`):* after four ticks a linear reader on the state gets the next word at
+0.148 (base) and 0.177 (`kl_T2_k4`) where the head gets 0.089 and 0.101; without ticks the head is ahead (0.373 vs
+0.254). Together: the loop reads about 2% more of the stored bindings, and after the ticks the state holds more
+than the head reads out -- the reading side lags the state. PARTIAL: a better reader than the head is shown at
+`M = 4`; that training makes the ticks read more is not. The stored-not-read class was not measured here. *Data:* `experiments/rl/results/state_capacity_g1d04b_{base,klT2k4}_M{0,4}.cv_ridge.json`.
 
 **ZLK.13 Denser packing under a trained reader.** When storage and reading are trained together, the model holds
 more items in superposition at equal readability than a model trained to be read in one pass. *Estimator:* after
@@ -447,19 +451,28 @@ ROSA exists here (`rosa_soft` not installed). States install dispositions, not p
 on every model measured externally. With ROSA a tick can re-read exact history: the write-side counterpart of
 reading (T6), which the retired axis N approximated by re-feeding the prompt.
 
-**ZLK.21 Mixture of experts in time, without a partition of the weights.** On each tick the projections do
-not read `W_0` but a view of it taken from the latent of that tick: `W_eff(z_t) = W_0 + Σ_i g_i(z_t) B_i A_i`,
-the state common to all ticks. No weights are split into experts; what differs from tick to tick is the part of
-the same weights a tick looks through, and `g` is trained the way the control over the latent is trained.
-*Estimator:* depth on derivations at equal parameter count against a width-matched plain loop; the per-tick move
-of the latent; reading at `M = 16` after training at `M = 4`; the same figures on chase, where one rule repeats;
-on the toy, whether the width-depth law moves at `w24`. Every characteristic is noted twice, in the arm and in
-its control, and given as a delta with its error; a characteristic noted in one arm only does not count.
-*Refuters:* depth not above the width-matched plain loop
-at equal `P`; the latent's motion falling after `k` ticks; reading at `M = 16` after training at `M = 4` failing;
-a gain of the same size on chase. *Rests on:* nothing run. *Links:* ZLK.9, the latent has to keep moving for
-the views to differ; ZLK.20, where in depth the views would sit; ZLK.12 to ZLK.14, the storage and the reading
-that they would let coexist.
+**ZLK.21 The state's two terms on the weights.** WKV-7 updates its state S by an erase along a unit key and a
+rank-one write. Here the same two terms act on a projection W of the time mix (W_v first, the write into S; W_k,
+W_o or the FFN as further arms): at each tick the layer's own terms of that step -- the unit key `kk` as `k̂_t`, the
+rate `a_t`, the value `v_t` it writes into S and the key `k_t` -- also edit the projection,
+`W_t = W_{t-1} (I - k̂_t (a_t ⊙ k̂_t)^T) + v_t k_t^T`, with `W_0` the trained weights and every prompt starting again
+from `W_0`. No parameter is added: the terms are the vectors that already erase and write S, so the model drives
+its weights as WKV drives its state, and the signal reaches the edit through S (a deeper layer's input carries what
+the layer below read from its S). Tick 0 computes with `W_0`; the target is written with the edits of every tick.
+No weights are split into experts and no bank of weights is added. *The k̂ condition:* `I - k̂ (a ⊙ k̂)^T` has
+eigenvalues 1 and `1 - Σ a_i k̂_i^2`, all in [0, 1], but with a vector `a` it is not normal, so its norm can exceed 1
+and a product over ticks can grow; the largest singular value of the product over the ticks run is measured, not
+assumed. *Estimator:* on a byte task with an exact judge (writing IR from source, lowering -O0 to -O2, decompiling;
+the LLVM corpus): bits per target byte by byte class, decodes up to SSA renaming, usable information in the state
+after the ticks (calibrated held-out probes), and depth, against two controls at equal parameter count: the plain
+loop, and the same form with learned constant terms per tick (no dependence on the step); the coherence of the
+write addresses `max |<k̂_i, k̂_j>|`; the latent's per-tick motion; from scratch and from a trained base. *Refuters:*
+no gain over the constant-terms control beyond the spread of seeds; the product's norm growing past 1 over the ticks
+with the gain (the effect bought by instability); the latent's motion falling after `k` ticks. *Rests on:* nothing
+run here; the runs are in zlk-rsc (C++). The form replaces two earlier notes: low-rank weight banks (against "the
+same weights"), and four new maps from the latent to the terms (against "the time mix's own terms, no new
+parameters", owner 2026-11-27). *Links:* ZLK.9, the latent has to keep moving for the terms to differ; ZLK.20,
+where in depth they would sit; ZLK.12 to ZLK.14, the storage and reading they would let coexist.
 
 #### D. Training
 
@@ -555,8 +568,8 @@ shared tick weights make one general step shorter than one path per domain; the 
 - **Mixture of experts in time, and the weights.** Thesis 13 reads a tick as mixture of experts in time, the same
   weights at every tick. The owner's reading of 2026-11-23: for the interference of the weights it did not
   confirm; the indicators came from the balance of the WKV state, and the loop touched more areas without
-  closing the gaps. For computation it did: time buys depth (W4). ZLK.21 gives each tick its own view of the same
-  weights, chosen by the tick's latent; whether the view must change over the ticks is left to its estimator.
+  closing the gaps. For computation it did: time buys depth (W4). ZLK.21 gives the weights the state's two terms,
+  the erase and the rank-one write the time mix already makes on S; whether they help is left to its estimator.
 - **S2 teaches knowledge.** The earlier text said S2 and later optimise a policy only. The owner's word of
   2026-11-12 puts knowledge widening into S2; the reading that keeps both true is ZLK.15: knowledge enters by
   on-policy distillation from a teacher that has it, and from S3 on the stages are policy.
@@ -636,6 +649,11 @@ the full reading of each are in `hypotheses/records/HZLK.runs.yml`, under the ru
 | closed-loop toy, 1o ticks grafted on a one-pass toy (11-20) | the toy, started from a trained one-pass run | grafted ticks pass k6 in 2 of 3 seeds, as reliable as grown: the toy form of ZLK.16 REFUTED | `experiments/A0_state_probe/results/closed_loop_toy/sO_graft_*` |
 | closed-loop toy, 1n two domains, plain and Cyrillic (11-20) | the toy, 55K parameters | no transfer in bpc (joint +0.46 against Cyrillic-only: REFUTED); deep-layer CKA between scripts 0.44 -> 0.71 | `experiments/A0_state_probe/results/closed_loop_toy/sN_joint_*` |
 | closed-loop toy, 1j plain and cipher domains (11-20) | the toy, 271K parameters | joint -0.014 bpc | `experiments/A0_state_probe/results/closed_loop_toy/sJ_*` |
+| closed-loop toy, 1n3 time against width for convergence (11-20) | the toy, plain + Cyrillic, widths 48 / 96 / 192 | BETWEEN: ticks raise deep cross-script CKA at width 48 (0.469 -> 0.625, 3 seeds) more than doubling the width does (+0.034), and the effect fades with width (+0.027 at 96, -0.040 at 192, one seed); not monotone in width or time | `experiments/A0_state_probe/results/closed_loop_toy/sN_joint_M*_w*` |
+| 1p our training and the scripts (11-20) | G1d 0.4B, base vs `kl_T2_k4`, inference on 128 texts | REFUTED that our training brings scripts together: after-before deepest CKA -0.001 / -0.026 (M = 0), -0.017 / -0.053 (M = 4); untrained ticks raise cross-script CKA by about 0.05 -- only trained ticks count | `experiments/rl/results/script_alignment_*.json` |
+| 1q is the limit the output interface (11-20) | G1d 0.4B, base and `kl_T2_k4`; a linear reader against the head | SUPPORTED at M = 4 only: next word read by the reader 0.148 / 0.177 vs the head 0.089 / 0.101; at M = 0 the head is ahead (0.373 vs 0.254); input side REFUTED ('the state is script-invariant': a plain-trained reader falls to the majority floor on Cyrillic and logographic states) | `experiments/rl/results/script_reader*.json` |
+| closed-loop toy, 1r tick ablation (11-20) | the toy: chase and derivation models | INCONCLUSIVE: on chase layer-1 heads carry the step at ticks 2-6 (drops up to 0.25, tick-profile cosine 0.47 / 0.78); on derivations no head or tick matters beyond +-0.02 (SE about 0.014) | `experiments/A0_state_probe/results/closed_loop_toy/tick_ablation*` |
+| closed-loop toy, 1s tokenizer and convergence (11-20) | the toy, char / bpe_en / bpe_both vocabularies | BETWEEN: an English-only vocabulary lowers deep cross-script CKA by 0.153 / 0.087 against chars and leaves the ticks +0.011 / +0.014 (against +0.168 / +0.064 under chars); bpe_both within 0.002 of chars (seed 0 only) | `experiments/A0_state_probe/results/closed_loop_toy/sS_*` |
 | 1t ticks without the pretraining term (11-21) | G1d 0.4B | 100 full-weight steps on 160 Caesar rows, KL + GRPO, no pretraining CE beside it: the chat broke through its ticks (loops, refusals) | `experiments/rl/results/chat_1t_M8_grpo/` |
 
 ### 6c. The closed-loop toy as the bench (11-16)

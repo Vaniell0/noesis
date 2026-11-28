@@ -33,7 +33,6 @@ evidence:
 - date: 2026-08-23
   file:
   - experiments/_common/results/zlk_phase1_v3_step500/rlens.json
-  - experiments/rl/runs/g1i_think_distill_zlk_phase1/probes_step200/rlens.json
   call: methodology
   strength: weak
   note: 'Two more single-checkpoint sigma1 characterizations (g1i-zlk_phase1 at step200 and step500, mid-layer sigma1
@@ -76,6 +75,8 @@ evidence:
     of H9. Read against the files and moved here from the prose on 2026-11-24.
 - date: '2026-11-24'
   file: experiments/rl/runs/g1i_think_distill_zlk_phase1/probes_step200/
+  missing: '2026-11-28 (a local run directory, never published; so is the step200 rlens.json of the 2026-08-23
+    entry)'
   call: methodology
   strength: weak
   note: The directory is empty on this date and the rlens.json of step 200 is on no disk here (VM deleted); the

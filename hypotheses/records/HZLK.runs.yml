@@ -364,7 +364,6 @@
   reading: '1o: ticks grafted onto a one-pass toy pass k6 in 2 of 3 seeds, as reliable as grown (ZLK.16).'
   place:
   - experiments/A0_state_probe/results/closed_loop_toy/sO_graft_*
-  note: No row in the run table of 2026-11-21; this one carries what the claims of section 4 say.
 - run: closed-loop toy, 1n two domains, plain and Cyrillic (11-20)
   model: the toy, 55K parameters
   verdict: 'no transfer in bpc (joint +0.46 against Cyrillic-only: REFUTED); deep-layer CKA between scripts 0.44
@@ -374,14 +373,12 @@
     (ZLK.7).'
   place:
   - experiments/A0_state_probe/results/closed_loop_toy/sN_joint_*
-  note: No row in the run table of 2026-11-21; this one carries what the claims of section 4 say.
 - run: closed-loop toy, 1j plain and cipher domains (11-20)
   model: the toy, 271K parameters
   verdict: joint -0.014 bpc
   reading: 1j plain+cipher -0.014 bpc (ZLK.22).
   place:
   - experiments/A0_state_probe/results/closed_loop_toy/sJ_*
-  note: No row in the run table of 2026-11-21; this one carries what the claims of section 4 say.
 - run: 1t ticks without the pretraining term (11-21)
   model: G1d 0.4B
   verdict: '100 full-weight steps on 160 Caesar rows, KL + GRPO, no pretraining CE beside it: the chat broke through
@@ -389,4 +386,33 @@
   reading: 'Counter-case to ZLK.18: the widening holds only with the pretraining term kept.'
   place:
   - experiments/rl/results/chat_1t_M8_grpo/
-  note: No row in the run table of 2026-11-21; this one carries what the claims of section 4 say.
+- run: closed-loop toy, 1n3 time against width for convergence (11-20)
+  model: 'the toy, plain + Cyrillic, widths 48 / 96 / 192'
+  verdict: 'BETWEEN: ticks raise deep cross-script CKA at width 48 (0.469 -> 0.625, 3 seeds) more than doubling the width does (+0.034), and the effect fades with width (+0.027 at 96, -0.040 at 192, one seed); not monotone in width or time'
+  reading: 'BETWEEN: ticks raise deep cross-script CKA at width 48 (0.469 -> 0.625, 3 seeds) more than doubling the width does (+0.034), and the effect fades with width (+0.027 at 96, -0.040 at 192, one seed); not monotone in width or time'
+  place:
+  - experiments/A0_state_probe/results/closed_loop_toy/sN_joint_M*_w*
+- run: 1p our training and the scripts (11-20)
+  model: 'G1d 0.4B, base vs `kl_T2_k4`, inference on 128 texts'
+  verdict: 'REFUTED that our training brings scripts together: after-before deepest CKA -0.001 / -0.026 (M = 0), -0.017 / -0.053 (M = 4); untrained ticks raise cross-script CKA by about 0.05 -- only trained ticks count'
+  reading: 'REFUTED that our training brings scripts together: after-before deepest CKA -0.001 / -0.026 (M = 0), -0.017 / -0.053 (M = 4); untrained ticks raise cross-script CKA by about 0.05 -- only trained ticks count'
+  place:
+  - experiments/rl/results/script_alignment_*.json
+- run: 1q is the limit the output interface (11-20)
+  model: 'G1d 0.4B, base and `kl_T2_k4`; a linear reader against the head'
+  verdict: 'SUPPORTED at M = 4 only: next word read by the reader 0.148 / 0.177 vs the head 0.089 / 0.101; at M = 0 the head is ahead (0.373 vs 0.254); input side REFUTED (''the state is script-invariant'': a plain-trained reader falls to the majority floor on Cyrillic and logographic states)'
+  reading: 'SUPPORTED at M = 4 only: next word read by the reader 0.148 / 0.177 vs the head 0.089 / 0.101; at M = 0 the head is ahead (0.373 vs 0.254); input side REFUTED (''the state is script-invariant'': a plain-trained reader falls to the majority floor on Cyrillic and logographic states)'
+  place:
+  - experiments/rl/results/script_reader*.json
+- run: closed-loop toy, 1r tick ablation (11-20)
+  model: 'the toy: chase and derivation models'
+  verdict: 'INCONCLUSIVE: on chase layer-1 heads carry the step at ticks 2-6 (drops up to 0.25, tick-profile cosine 0.47 / 0.78); on derivations no head or tick matters beyond +-0.02 (SE about 0.014)'
+  reading: 'INCONCLUSIVE: on chase layer-1 heads carry the step at ticks 2-6 (drops up to 0.25, tick-profile cosine 0.47 / 0.78); on derivations no head or tick matters beyond +-0.02 (SE about 0.014)'
+  place:
+  - experiments/A0_state_probe/results/closed_loop_toy/tick_ablation*
+- run: closed-loop toy, 1s tokenizer and convergence (11-20)
+  model: 'the toy, char / bpe_en / bpe_both vocabularies'
+  verdict: 'BETWEEN: an English-only vocabulary lowers deep cross-script CKA by 0.153 / 0.087 against chars and leaves the ticks +0.011 / +0.014 (against +0.168 / +0.064 under chars); bpe_both within 0.002 of chars (seed 0 only)'
+  reading: 'BETWEEN: an English-only vocabulary lowers deep cross-script CKA by 0.153 / 0.087 against chars and leaves the ticks +0.011 / +0.014 (against +0.168 / +0.064 under chars); bpe_both within 0.002 of chars (seed 0 only)'
+  place:
+  - experiments/A0_state_probe/results/closed_loop_toy/sS_*
